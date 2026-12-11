@@ -3,6 +3,7 @@
 
 use crate::dap;
 use crate::mi::{self, quote, str_of, Record};
+use crate::svd;
 use crate::Input;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -10,6 +11,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -43,6 +45,7 @@ struct Config {
     post_commands: Vec<String>,
     override_restart: Option<Vec<String>>,
     post_restart: Vec<String>,
+    svd_file: Option<PathBuf>,
 }
 
 fn str_list(v: &Value) -> Vec<String> {
@@ -106,6 +109,7 @@ impl Config {
             post_commands: str_list(get(post)),
             override_restart: opt_list(get("overrideRestartCommands")),
             post_restart: str_list(get("postRestartCommands")),
+            svd_file: s("svdFile").filter(|f| !f.is_empty()).map(|f| PathBuf::from(resolve(f))),
             servertype,
             cwd,
         })
@@ -117,6 +121,15 @@ enum VarRef {
     Locals { thread: i64, level: i64 },
     Registers { thread: i64, level: i64 },
     VarObj(String),
+    Peripherals,
+    Peripheral(usize),
+    PeripheralRegister { peripheral: usize, register: usize, value: u64 },
+}
+
+enum SvdState {
+    NotConfigured,
+    Loaded(Rc<svd::Device>),
+    Failed,
 }
 
 pub struct Session<W: Write> {
@@ -146,6 +159,7 @@ pub struct Session<W: Write> {
     register_names: Option<Vec<String>>,
     source_bps: HashMap<String, Vec<String>>,
     function_bps: Vec<String>,
+    svd: SvdState,
 
     terminated_sent: bool,
     exit: bool,
@@ -177,6 +191,7 @@ impl<W: Write> Session<W> {
             register_names: None,
             source_bps: HashMap::new(),
             function_bps: Vec::new(),
+            svd: SvdState::NotConfigured,
             terminated_sent: false,
             exit: false,
         }
@@ -934,10 +949,130 @@ impl<W: Write> Session<W> {
         let (thread, level) = (frame / FRAME_STRIDE, frame % FRAME_STRIDE);
         let locals = self.new_ref(VarRef::Locals { thread, level });
         let regs = self.new_ref(VarRef::Registers { thread, level });
-        Ok(json!({"scopes": [
-            {"name": "Locals", "presentationHint": "locals", "variablesReference": locals, "expensive": false},
-            {"name": "Registers", "presentationHint": "registers", "variablesReference": regs, "expensive": true},
-        ]}))
+        let mut scopes = vec![
+            json!({"name": "Locals", "presentationHint": "locals", "variablesReference": locals, "expensive": false}),
+            json!({"name": "Registers", "presentationHint": "registers", "variablesReference": regs, "expensive": true}),
+        ];
+        // Peripheral registers are global, so they only belong on the top frame.
+        if level == 0 && self.svd_device().is_some() {
+            let peripherals = self.new_ref(VarRef::Peripherals);
+            scopes.push(json!({"name": "Peripherals", "variablesReference": peripherals, "expensive": true}));
+        }
+        Ok(json!({"scopes": scopes}))
+    }
+
+    // -------------------------------------------------------------------- SVD
+
+    /// Load the SVD file the first time it is needed.
+    fn svd_device(&mut self) -> Option<Rc<svd::Device>> {
+        match &self.svd {
+            SvdState::Loaded(device) => return Some(device.clone()),
+            SvdState::Failed => return None,
+            SvdState::NotConfigured => {}
+        }
+        let path = self.config.svd_file.clone()?;
+        match svd::load(&path) {
+            Ok(device) => {
+                let device = Rc::new(device);
+                let count: usize = device.peripherals.iter().map(|p| p.registers.len()).sum();
+                self.output(
+                    "console",
+                    &format!(
+                        "Loaded SVD: {} peripherals, {count} registers\n",
+                        device.peripherals.len()
+                    ),
+                );
+                self.svd = SvdState::Loaded(device.clone());
+                Some(device)
+            }
+            Err(e) => {
+                self.output("console", &format!("warning: {e}\n"));
+                self.svd = SvdState::Failed;
+                None
+            }
+        }
+    }
+
+    fn read_register(&mut self, device: &svd::Device, reg: &svd::Register) -> Result<u64, String> {
+        let r = self.mi(&format!(
+            "-data-read-memory-bytes 0x{:X} {}",
+            reg.address,
+            reg.bytes()
+        ))?;
+        let block = r["memory"].get(0).ok_or("no data returned")?;
+        let bytes = decode_hex(str_of(block, "contents").unwrap_or(""));
+        if bytes.len() < reg.bytes() as usize {
+            return Err("short read".into());
+        }
+        Ok(svd::value_from_bytes(&bytes, device.big_endian))
+    }
+
+    fn peripheral_variables(&mut self, var_ref: VarRef) -> Result<Vec<Value>, String> {
+        let device = self.svd_device().ok_or("No SVD file loaded")?;
+        Ok(match var_ref {
+            VarRef::Peripherals => device
+                .peripherals
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let reference = if p.registers.is_empty() {
+                        0
+                    } else {
+                        self.new_ref(VarRef::Peripheral(i))
+                    };
+                    json!({
+                        "name": p.name,
+                        "value": format!("0x{:08X}", p.base),
+                        "variablesReference": reference,
+                        "memoryReference": format!("0x{:X}", p.base),
+                    })
+                })
+                .collect(),
+            VarRef::Peripheral(peripheral) => {
+                let p = device.peripherals.get(peripheral).ok_or("Unknown peripheral")?;
+                let mut vars = Vec::with_capacity(p.registers.len());
+                for (register, reg) in p.registers.iter().enumerate() {
+                    let (value, reference) = if !reg.readable {
+                        ("<write-only>".to_string(), 0)
+                    } else if reg.read_side_effects {
+                        // e.g. a UART data register: reading it would eat a byte.
+                        ("<not read: reading has side effects>".to_string(), 0)
+                    } else {
+                        match self.read_register(&device, reg) {
+                            Ok(v) if reg.fields.is_empty() => (reg.format_value(v), 0),
+                            Ok(v) => (
+                                reg.format_value(v),
+                                self.new_ref(VarRef::PeripheralRegister { peripheral, register, value: v }),
+                            ),
+                            Err(e) => (format!("<unreadable: {e}>"), 0),
+                        }
+                    };
+                    vars.push(json!({
+                        "name": reg.name,
+                        "value": value,
+                        "type": format!("u{} @ 0x{:08X}", reg.size, reg.address),
+                        "variablesReference": reference,
+                        "memoryReference": format!("0x{:X}", reg.address),
+                    }));
+                }
+                vars
+            }
+            VarRef::PeripheralRegister { peripheral, register, value } => {
+                let reg = device
+                    .peripherals
+                    .get(peripheral)
+                    .and_then(|p| p.registers.get(register))
+                    .ok_or("Unknown register")?;
+                reg.fields
+                    .iter()
+                    .map(|f| {
+                        let shown = if f.readable { f.format_value(value) } else { "<write-only>".into() };
+                        json!({"name": f.label(), "value": shown, "variablesReference": 0})
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        })
     }
 
     // --------------------------------------------------------------- variables
@@ -1019,6 +1154,7 @@ impl<W: Write> Session<W> {
                     })
                     .collect()
             }
+            other => self.peripheral_variables(other)?,
         };
         Ok(json!({"variables": vars}))
     }

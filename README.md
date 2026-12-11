@@ -1,4 +1,12 @@
-# Core Debug
+<p align="center">
+  <img src="icon.png" alt="Core Debug icon" width="128" height="128">
+</p>
+
+<h1 align="center">Core Debug</h1>
+
+<p align="center">
+  Microcontroller debugging for <a href="https://zed.dev">Zed</a> with OpenOCD and GDB
+</p>
 
 Core Debug is a [Zed](https://zed.dev) extension for debugging microcontroller firmware with
 OpenOCD and GDB. It provides a workflow similar to
@@ -13,9 +21,9 @@ firmware is flashed, the target is reset, and execution stops at `main`.
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [Examples](#examples)
+- [Peripheral registers (SVD)](#peripheral-registers-svd)
 - [Debug console](#debug-console)
 - [Troubleshooting](#troubleshooting)
-- [Development](#development)
 - [License](#license)
 - [Acknowledgements](#acknowledgements)
 
@@ -29,6 +37,7 @@ firmware is flashed, the target is reset, and execution stops at `main`.
 - Pause, continue, and restart (target reset)
 - Call stack, local variables with expandable structs and arrays, and CPU registers
 - Hover and watch expressions
+- Peripheral register view from the chip's SVD file, with decoded bit fields
 - Memory reads
 - GDB command access from the debug console
 - Support for external GDB servers (SEGGER J-Link, pyOCD, QEMU)
@@ -48,11 +57,19 @@ The project has two components:
 | Dependency | Purpose | Minimum version |
 |---|---|---|
 | [Zed](https://zed.dev) | Editor | Current stable release |
+| [Rust (rustup)](https://rustup.rs) | Building the extension | Stable toolchain |
 | [OpenOCD](https://openocd.org) | GDB server for the debug probe | 0.11 |
 | GDB for the target architecture | Debugger | 9.0 |
 
-The debug adapter itself is downloaded automatically, so Rust is only needed when
-[installing from source](#from-source).
+### Rust
+
+Rust must be installed through [rustup](https://rustup.rs). Zed builds dev extensions with the
+rustup toolchain; Rust from a system package manager is not supported. After installing rustup,
+add the WebAssembly target that Zed extensions are built for:
+
+```sh
+rustup target add wasm32-wasip2
+```
 
 ### OpenOCD and GDB
 
@@ -106,45 +123,43 @@ ESP32 targets also require Espressif's OpenOCD fork (`openocd-esp32`), which ESP
 ### Verifying the installation
 
 ```sh
+cargo --version
 openocd --version
 arm-none-eabi-gdb --version    # or gdb-multiarch --version
 ```
 
 ## Installation
 
-### From the Zed extension registry
+1. Install the [dependencies](#dependencies).
 
-1. In Zed, open the Extensions page (`zed: extensions`).
-2. Search for **Core Debug** and select **Install**.
+2. Clone the repository and build the debug adapter:
 
-The first debug session downloads the `core-debug-adapter` binary for your platform from the
-project's [GitHub Releases](https://github.com/vxnu20/core-debug/releases). Prebuilt binaries are
-available for macOS (Apple Silicon and Intel), Linux (x86-64 and ARM64) and Windows (x86-64).
+   ```sh
+   git clone https://github.com/vxnu20/core-debug
+   cd core-debug
+   cargo install --path adapter
+   ```
 
-### From source
+   This installs `core-debug-adapter` into Cargo's bin directory (`~/.cargo/bin` by default).
+   Make sure that directory is on your `PATH`.
 
-Building from source requires [Rust installed through rustup](https://rustup.rs). Zed builds dev
-extensions with the rustup toolchain; Rust from a system package manager is not supported.
+3. In Zed, open the command palette, run **zed: install dev extension**, and select the
+   `core-debug` directory. Zed compiles and loads the extension.
+
+### Updating
+
+Pull the latest changes, rebuild the adapter, and rebuild the extension:
 
 ```sh
-rustup target add wasm32-wasip2
-git clone https://github.com/vxnu20/core-debug
-cd core-debug
-cargo install --path adapter
+git pull
+cargo install --path adapter --force
 ```
 
-Then, in Zed, open the command palette, run **zed: install dev extension**, and select the
-`core-debug` directory.
+Then select **Rebuild** on Core Debug in Zed's extensions page, and start a new debug session.
 
-### Adapter lookup order
+### Custom adapter path
 
-The extension uses the first adapter it finds:
-
-1. The path set in `dap.CoreDebug.binary` in Zed's `settings.json`
-2. `core-debug-adapter` on `PATH` (for example, one installed with `cargo install`)
-3. A binary downloaded from GitHub Releases
-
-To use a specific adapter build, set its path in Zed's `settings.json`:
+If Zed cannot find `core-debug-adapter` on `PATH`, set its location in Zed's `settings.json`:
 
 ```json
 {
@@ -175,6 +190,10 @@ Debug sessions are defined in `.zed/debug.json` in your firmware project. A mini
 
 Start a session with `debugger: start` (F4) and select the configuration.
 
+Relative paths (`executable`, `svdFile`, `searchDir`) are resolved against the project root.
+VS Code variables such as `${workspaceFolder}` are not supported; use a relative path, or Zed's
+`$ZED_WORKTREE_ROOT` variable for the project root.
+
 Option names follow cortex-debug, so existing `launch.json` configurations need only small
 changes. The full schema is in
 [`debug_adapter_schemas/CoreDebug.json`](debug_adapter_schemas/CoreDebug.json).
@@ -195,6 +214,7 @@ changes. The full schema is in
 | `gdbTarget` | string | | `host:port` of the GDB server when `servertype` is `external` |
 | `gdbPath` | string | first match on `PATH` | Path to GDB. Searched in order: `arm-none-eabi-gdb`, `gdb-multiarch`, `gdb`. |
 | `debuggerArgs` | string[] | | Additional GDB arguments |
+| `svdFile` | string | | Chip SVD file for the peripheral register view. See [Peripheral registers (SVD)](#peripheral-registers-svd). |
 | `runToEntryPoint` | string | | Function to run to after reset, e.g. `main` |
 | `breakAfterReset` | boolean | `false` | Stay halted at the reset vector. Ignored when `runToEntryPoint` is set. |
 | `preLaunchCommands` / `preAttachCommands` | string[] | | GDB commands run before connecting to the target |
@@ -462,6 +482,51 @@ Start QEMU first:
 }
 ```
 
+## Peripheral registers (SVD)
+
+Set `svdFile` to the chip's [CMSIS SVD](https://open-cmsis-pack.github.io/svd-spec/) file to
+inspect peripheral registers while the target is halted:
+
+```json
+{
+  "label": "STM32F103 with peripherals",
+  "adapter": "CoreDebug",
+  "request": "launch",
+  "executable": "build/firmware.elf",
+  "configFiles": ["interface/stlink.cfg", "target/stm32f1x.cfg"],
+  "svdFile": "STM32F103.svd",
+  "runToEntryPoint": "main"
+}
+```
+
+A **Peripherals** section then appears in the Variables panel, next to Locals and Registers:
+
+```
+Peripherals
+  GPIOA                0x40010800
+    CRL                0x44444444    u32 @ 0x40010800
+      MODE0 [1:0]      0x0
+      CNF0 [3:2]       0x1
+      ...
+```
+
+- Registers are read from the target when a peripheral is expanded, so the values are always
+  current for the halted target.
+- Bit fields are decoded. When the SVD file defines enumerated values, they are shown by name,
+  for example `0x1 (Output)`.
+- Registers whose read has side effects (for example, a UART data register that clears on read)
+  are not read automatically. Write-only registers are marked as such.
+- Peripheral inheritance (`derivedFrom`), register arrays and clusters are supported.
+
+SVD files are published by chip vendors, usually in the device's CMSIS pack. Common sources:
+
+| Vendor | Source |
+|---|---|
+| STMicroelectronics | [STM32 SVD files](https://www.st.com/en/microcontrollers-microprocessors/stm32-32-bit-arm-cortex-mcus.html) (CAD Resources tab of each device), or [cmsis-svd-data](https://github.com/cmsis-svd/cmsis-svd-data) |
+| Raspberry Pi | `src/rp2040/hardware_regs/RP2040.svd` in the [Pico SDK](https://github.com/raspberrypi/pico-sdk) |
+| Nordic | `nrfx/mdk/*.svd` in [nrfx](https://github.com/NordicSemiconductor/nrfx) |
+| Other vendors | [cmsis-svd-data](https://github.com/cmsis-svd/cmsis-svd-data) |
+
 ## Debug console
 
 Input in Zed's debug console is sent to GDB as a CLI command, for example:
@@ -481,54 +546,11 @@ the debug console.
 | Problem | Solution |
 |---|---|
 | `Failed to install extension: compiling Rust extension` | Run `zed: open log`. If the log says `running rustc: No such file or directory`, Zed cannot find the Rust toolchain. Make sure rustup's bin directory is on `PATH`, then restart Zed completely. |
-| `Could not download core-debug-adapter` | Check your network connection. Alternatively, download the archive for your platform from [GitHub Releases](https://github.com/vxnu20/core-debug/releases), extract it, and either place the binary on `PATH` or set `dap.CoreDebug.binary` in `settings.json`. |
+| `Could not download core-debug-adapter` | Zed could not find the adapter on `PATH`. Build it with `cargo install --path adapter`, make sure Cargo's bin directory is on `PATH`, and restart Zed. Alternatively, set `dap.CoreDebug.binary` in `settings.json`. |
 | `OpenOCD exited during startup` | Check that the probe is connected and that `configFiles` matches your probe and target. The OpenOCD output in the debug console shows the exact error. |
+| No **Peripherals** section in the Variables panel | Check the debug console for `Loaded SVD` or an SVD warning. If neither appears, the adapter in use is older than the SVD feature: rebuild it with `cargo install --path adapter --force` and restart the debug session. Also check that `svdFile` is relative to the project root, and that the target is halted on the top stack frame. |
 | `Could not find a GDB` | Install a GDB for your target, or set `gdbPath`. |
 | The session stops somewhere other than `main` | Check that the ELF file was built with debug symbols (`-g`) and matches the firmware being flashed. |
-
-## Development
-
-```sh
-cargo test -p core-debug-adapter               # Unit tests
-cargo build --target wasm32-wasip2 --release   # Build the extension as Zed does
-cargo install --path adapter --force           # Reinstall the adapter
-```
-
-- After changing `src/lib.rs`, rebuild the extension from Zed's extensions page.
-- After changing the adapter, reinstall it and start a new debug session.
-- To inspect protocol traffic, run `dev: open debug adapter logs` in Zed.
-
-Source layout:
-
-| Path | Contents |
-|---|---|
-| `src/lib.rs` | Zed extension entry point |
-| `adapter/src/session.rs` | DAP request handling and the OpenOCD/GDB process lifecycle |
-| `adapter/src/mi.rs` | GDB/MI output parser |
-| `adapter/src/dap.rs` | DAP message framing |
-| `debug_adapter_schemas/CoreDebug.json` | Configuration schema |
-| `examples/debug.json` | Example configurations |
-| `.github/workflows/` | CI checks and the release build |
-
-### Releasing
-
-1. Update `version` in `extension.toml`, `Cargo.toml` and `adapter/Cargo.toml`.
-2. Commit, then tag and push:
-
-   ```sh
-   git tag v0.1.0
-   git push origin main --tags
-   ```
-
-   The release workflow builds the adapter for all platforms and publishes the archives to a
-   GitHub Release. The extension downloads them by name, so the asset names must not change.
-3. Update the extension in the [Zed extension registry](https://github.com/zed-industries/extensions):
-
-   ```sh
-   git submodule update --remote extensions/core-debugger
-   ```
-
-   Then set the same `version` in the registry's `extensions.toml` and open a pull request.
 
 ## License
 

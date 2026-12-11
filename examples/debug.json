@@ -15,6 +15,7 @@
     "request": "launch",
     "executable": "build/firmware.elf",
     "configFiles": ["board/st_nucleo_f4.cfg"],
+    "svdFile": "STM32F401.svd",
     "runToEntryPoint": "main",
     "build": {
       "command": "make",

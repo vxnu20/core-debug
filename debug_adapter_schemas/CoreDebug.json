@@ -58,6 +58,10 @@
       "items": { "type": "string" },
       "description": "Additional arguments for GDB."
     },
+    "svdFile": {
+      "type": "string",
+      "description": "Path to the chip's CMSIS SVD file. Adds a Peripherals section to the Variables panel with every peripheral register and bit field decoded."
+    },
     "runToEntryPoint": {
       "type": "string",
       "description": "Run to this function after reset, e.g. \"main\". Leave unset to run freely."

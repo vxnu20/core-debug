@@ -6,6 +6,7 @@
 mod dap;
 mod mi;
 mod session;
+mod svd;
 
 use std::io::{self, BufReader};
 use std::sync::mpsc;

@@ -1,0 +1,111 @@
+{
+  "type": "object",
+  "required": ["request"],
+  "properties": {
+    "request": {
+      "type": "string",
+      "enum": ["launch", "attach"],
+      "description": "`launch` resets the target and flashes `executable`; `attach` connects to a running target without resetting or flashing."
+    },
+    "executable": {
+      "type": "string",
+      "description": "Path to the firmware ELF file (with debug symbols). Relative paths are resolved against `cwd`."
+    },
+    "cwd": {
+      "type": "string",
+      "description": "Working directory for GDB and OpenOCD. Defaults to the worktree root."
+    },
+    "servertype": {
+      "type": "string",
+      "enum": ["openocd", "external"],
+      "default": "openocd",
+      "description": "`openocd` starts OpenOCD for you. `external` connects to an already-running GDB server at `gdbTarget` (J-Link GDB server, pyOCD, QEMU...)."
+    },
+    "configFiles": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "OpenOCD config files passed with -f, e.g. [\"interface/stlink.cfg\", \"target/stm32f4x.cfg\"]."
+    },
+    "searchDir": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Extra OpenOCD script search directories (-s)."
+    },
+    "openOCDLaunchCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Extra OpenOCD commands passed with -c after the config files, e.g. [\"adapter speed 4000\"]."
+    },
+    "serverpath": {
+      "type": "string",
+      "description": "Path to the openocd binary. Defaults to `openocd` on PATH."
+    },
+    "serverArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Additional raw arguments for OpenOCD."
+    },
+    "gdbTarget": {
+      "type": "string",
+      "description": "host:port of the GDB server when servertype is `external`, e.g. \"localhost:2331\"."
+    },
+    "gdbPath": {
+      "type": "string",
+      "description": "Path to GDB. Defaults to the first of arm-none-eabi-gdb, gdb-multiarch, gdb found on PATH."
+    },
+    "debuggerArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Additional arguments for GDB."
+    },
+    "runToEntryPoint": {
+      "type": "string",
+      "description": "Run to this function after reset, e.g. \"main\". Leave unset to run freely."
+    },
+    "breakAfterReset": {
+      "type": "boolean",
+      "default": false,
+      "description": "Stay halted at the reset vector instead of running (ignored when runToEntryPoint is set)."
+    },
+    "preLaunchCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run before connecting to the target (launch)."
+    },
+    "overrideLaunchCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Replace the default `monitor reset halt` / `load` / `monitor reset halt` sequence run after connecting."
+    },
+    "postLaunchCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run after the program is loaded."
+    },
+    "preAttachCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run before connecting to the target (attach)."
+    },
+    "overrideAttachCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run after connecting (attach). Nothing runs by default."
+    },
+    "postAttachCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run after attaching."
+    },
+    "overrideRestartCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Replace the default `monitor reset halt` used by the Restart button."
+    },
+    "postRestartCommands": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "GDB commands to run after a restart."
+    }
+  }
+}

@@ -1,0 +1,47 @@
+# --- Rust / Cargo -----------------------------------------------------------
+# Build output
+/target/
+**/target/
+
+# Backup files written by rustfmt
+**/*.rs.bk
+
+# MSVC debug symbols (Windows builds)
+*.pdb
+
+# Code coverage and profiling output
+*.profraw
+*.profdata
+/coverage/
+lcov.info
+perf.data*
+flamegraph.svg
+
+# Cargo.lock is intentionally committed: this project ships binaries.
+
+# --- Zed extension ----------------------------------------------------------
+# Compiled extension written by Zed when installing as a dev extension
+*.wasm
+
+# Release archives built locally
+/dist/
+*.tar.gz
+*.zip
+
+# --- Editors and IDEs -------------------------------------------------------
+.idea/
+*.iml
+.vscode/
+*.swp
+*.swo
+*~
+
+# --- Operating systems ------------------------------------------------------
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# --- Local environment ------------------------------------------------------
+.env
+.env.*

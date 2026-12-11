@@ -1,0 +1,216 @@
+// Example configurations for Core Debug.
+//
+// Copy the ones you need into <your firmware project>/.zed/debug.json.
+// Zed allows comments in this file, so feel free to keep these notes around.
+// Every option is documented in debug_adapter_schemas/CoreDebug.json.
+[
+  // ---------------------------------------------------------------------------
+  // STM32
+  // ---------------------------------------------------------------------------
+
+  // The everyday one: build with make, flash, stop at main.
+  {
+    "label": "STM32F4 Nucleo (ST-Link)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "configFiles": ["board/st_nucleo_f4.cfg"],
+    "runToEntryPoint": "main",
+    "build": {
+      "command": "make",
+      "args": ["-j8"]
+    }
+  },
+
+  // Blue pill with a cheap ST-Link clone. Clones get flaky at full speed,
+  // so slow the SWD clock down.
+  {
+    "label": "STM32F103 blue pill (ST-Link clone)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/bluepill.elf",
+    "configFiles": ["interface/stlink.cfg", "target/stm32f1x.cfg"],
+    "openOCDLaunchCommands": ["adapter speed 1000"],
+    "runToEntryPoint": "main"
+  },
+
+  // printf over semihosting. Output shows up in Zed's debug console.
+  // (Your firmware has to be linked with --specs=rdimon.specs for this.)
+  {
+    "label": "STM32L4 with semihosting",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "configFiles": ["interface/stlink.cfg", "target/stm32l4x.cfg"],
+    "postLaunchCommands": ["monitor arm semihosting enable"],
+    "runToEntryPoint": "main"
+  },
+
+  // Stay halted right after reset, handy for stepping through startup code
+  // or clock setup before main() ever runs.
+  {
+    "label": "STM32G4, halt at reset vector",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "configFiles": ["interface/stlink.cfg", "target/stm32g4x.cfg"],
+    "breakAfterReset": true
+  },
+
+  // Your own OpenOCD board file, kept inside the project in ./openocd/.
+  {
+    "label": "Custom board file from the repo",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "searchDir": ["openocd"],
+    "configFiles": ["my_board.cfg"],
+    "runToEntryPoint": "main"
+  },
+
+  // Hook onto a board that's already running, without resetting or flashing it.
+  // Good for catching a device that locked up after a few hours.
+  {
+    "label": "Attach to running STM32H7",
+    "adapter": "CoreDebug",
+    "request": "attach",
+    "executable": "build/firmware.elf",
+    "configFiles": ["interface/stlink.cfg", "target/stm32h7x.cfg"]
+  },
+
+  // ---------------------------------------------------------------------------
+  // Other ARM chips
+  // ---------------------------------------------------------------------------
+
+  // Nordic nRF52 DK. The on-board debugger is a J-Link, and OpenOCD can drive it.
+  {
+    "label": "nRF52 DK (on-board J-Link via OpenOCD)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/zephyr/zephyr.elf",
+    "configFiles": ["board/nordic_nrf52_dk.cfg"],
+    "runToEntryPoint": "main"
+  },
+
+  // Raspberry Pi Pico with the official Debug Probe (or a second Pico running
+  // debugprobe firmware). Both cores show up as separate threads.
+  {
+    "label": "RP2040 (Raspberry Pi Debug Probe)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/blink.elf",
+    "configFiles": ["interface/cmsis-dap.cfg", "target/rp2040.cfg"],
+    "openOCDLaunchCommands": ["adapter speed 5000"],
+    "runToEntryPoint": "main"
+  },
+
+  // Microchip SAMD21 with any CMSIS-DAP probe (Atmel-ICE, MCU-Link, ...).
+  {
+    "label": "SAMD21 (CMSIS-DAP)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "configFiles": ["interface/cmsis-dap.cfg", "target/at91samdXX.cfg"],
+    "runToEntryPoint": "main"
+  },
+
+  // ---------------------------------------------------------------------------
+  // RISC-V and ESP32
+  // ---------------------------------------------------------------------------
+
+  // GD32VF103 (Longan Nano and friends) through an FTDI JTAG adapter.
+  // Needs a RISC-V GDB instead of the ARM one.
+  {
+    "label": "GD32VF103 RISC-V (Olimex ARM-USB-TINY-H)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "gdbPath": "riscv64-unknown-elf-gdb",
+    "configFiles": ["interface/ftdi/olimex-arm-usb-tiny-h.cfg", "target/gd32vf103.cfg"],
+    "runToEntryPoint": "main"
+  },
+
+  // ESP32 (Xtensa) on a WROVER-KIT. Flashing is left to idf.py, which runs as
+  // the build step; the debugger then just resets and runs to app_main.
+  {
+    "label": "ESP32 WROVER-KIT (ESP-IDF)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/my_app.elf",
+    "gdbPath": "xtensa-esp32-elf-gdb",
+    "configFiles": ["board/esp32-wrover-kit-3.3v.cfg"],
+    "preLaunchCommands": ["set remote hardware-watchpoint-limit 2"],
+    "overrideLaunchCommands": ["monitor reset halt", "maintenance flush register-cache"],
+    "runToEntryPoint": "app_main",
+    "build": {
+      "command": "idf.py",
+      "args": ["flash"]
+    }
+  },
+
+  // ESP32-C3 / C6 over the built-in USB-JTAG. This board file only exists in
+  // Espressif's OpenOCD fork (openocd-esp32, installed by ESP-IDF), so point
+  // serverpath at that one instead of the Homebrew OpenOCD.
+  {
+    "label": "ESP32-C3 built-in USB-JTAG (ESP-IDF)",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/my_app.elf",
+    "gdbPath": "riscv32-esp-elf-gdb",
+    "serverpath": "/path/to/.espressif/tools/openocd-esp32/<version>/openocd-esp32/bin/openocd",
+    "configFiles": ["board/esp32c3-builtin.cfg"],
+    "overrideLaunchCommands": ["monitor reset halt", "maintenance flush register-cache"],
+    "runToEntryPoint": "app_main",
+    "build": {
+      "command": "idf.py",
+      "args": ["flash"]
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // Someone else's GDB server
+  // ---------------------------------------------------------------------------
+
+  // SEGGER J-Link GDB server. Start it yourself first:
+  //   JLinkGDBServer -device STM32F407VG -if SWD -speed 4000
+  // J-Link spells reset differently from OpenOCD, hence the override.
+  {
+    "label": "SEGGER J-Link GDB server",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "servertype": "external",
+    "gdbTarget": "localhost:2331",
+    "overrideLaunchCommands": ["monitor reset", "load", "monitor reset"],
+    "overrideRestartCommands": ["monitor reset"],
+    "runToEntryPoint": "main"
+  },
+
+  // pyOCD. Start it first:
+  //   pyocd gdbserver -t nrf52840
+  {
+    "label": "pyOCD GDB server",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "servertype": "external",
+    "gdbTarget": "localhost:3333",
+    "runToEntryPoint": "main"
+  },
+
+  // No hardware on your desk? QEMU's Cortex-M3 board works fine for trying
+  // things out. Start it first:
+  //   qemu-system-arm -M lm3s6965evb -nographic -kernel build/firmware.elf -S -gdb tcp::3333
+  // QEMU has no "monitor reset", so restart just jumps back to the reset handler.
+  {
+    "label": "QEMU lm3s6965evb",
+    "adapter": "CoreDebug",
+    "request": "launch",
+    "executable": "build/firmware.elf",
+    "servertype": "external",
+    "gdbTarget": "localhost:3333",
+    "overrideLaunchCommands": ["load"],
+    "overrideRestartCommands": ["set $pc = Reset_Handler"],
+    "runToEntryPoint": "main"
+  }
+]

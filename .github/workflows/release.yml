@@ -1,0 +1,76 @@
+# Builds core-debug-adapter for every supported platform and attaches the
+# archives to a GitHub Release. Triggered by pushing a tag such as v0.1.0.
+#
+# The Zed extension downloads these assets by name:
+#   core-debug-adapter-<target>.tar.gz   (macOS, Linux)
+#   core-debug-adapter-<target>.zip      (Windows)
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin,      os: macos-latest }
+          - { target: x86_64-apple-darwin,       os: macos-latest }
+          - { target: x86_64-unknown-linux-gnu,  os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: x86_64-pc-windows-msvc,    os: windows-latest }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup target add ${{ matrix.target }}
+
+      - name: Test
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test -p core-debug-adapter --target ${{ matrix.target }}
+
+      - name: Build
+        run: cargo build -p core-debug-adapter --release --target ${{ matrix.target }}
+
+      - name: Package (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          tar -czf core-debug-adapter-${{ matrix.target }}.tar.gz \
+            -C target/${{ matrix.target }}/release core-debug-adapter
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Compress-Archive -Path target/${{ matrix.target }}/release/core-debug-adapter.exe `
+            -DestinationPath core-debug-adapter-${{ matrix.target }}.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-debug-adapter-${{ matrix.target }}
+          path: core-debug-adapter-${{ matrix.target }}.*
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
